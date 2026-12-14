@@ -11,7 +11,16 @@ en SQLite y quedan desactivados inicialmente para evitar cambios inesperados.
   ni bloquea el servidor automáticamente.
 - `/enlaces`: elimina enlaces que no pertenezcan a los dominios permitidos.
 - `/menciones`: elimina mensajes con demasiadas menciones y aplica un timeout breve.
-- `/registros`: selecciona el canal para avisos y acciones de moderación.
+- `/registros`: elige un canal existente o crea un canal privado `nexus-registros`;
+  permite activar/desactivar los registros y seleccionar sus categorías.
+
+El registro usa Embeds y puede incluir entradas/salidas de miembros, cambios de
+apodo y roles, mensajes editados/eliminados (sin guardar su contenido), cambios de
+canales, hilos y permisos, roles, emojis y stickers, actividad de voz, moderación y
+cambios del servidor. Las categorías se pueden seleccionar desde el panel de
+`/registros`.
+El canal automático oculta su contenido al público y lo permite ver al bot y a los
+roles con permisos de administrador, gestionar servidor o gestionar mensajes.
 
 Los comandos y paneles requieren que quien los use sea administrador del servidor.
 Los paneles son efímeros y se cierran tras tres minutos. Las protecciones necesitan
@@ -22,12 +31,13 @@ no oculta el error.
 
 - Python 3.11 o posterior.
 - Una aplicación de bot de Discord y su token.
-- Intención privilegiada **Message Content Intent** activada en el portal de
-  desarrolladores de Discord. El bot la necesita para detectar enlaces, spam y
-  exceso de menciones.
+- Intenciones privilegiadas **Message Content Intent** y **Server Members Intent**
+  activadas en el portal de desarrolladores de Discord. Se necesitan para detectar
+  enlaces/spam/menciones y registrar eventos de miembros.
 - Permisos del bot: ver canales, enviar mensajes, leer el historial, gestionar
-  mensajes y moderar miembros. Para configurar registros, permitir ver y enviar
-  mensajes en el canal seleccionado.
+  mensajes y moderar miembros. Para crear el canal privado de registros, también
+  permitir **Gestionar canales**. Para configurar registros en un canal existente,
+  permitir ver y enviar mensajes e insertar enlaces/embeds en ese canal.
 
 ## Inicio
 

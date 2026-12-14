@@ -21,6 +21,9 @@ def main() -> None:
     intents = discord.Intents.default()
     intents.guilds = True
     intents.members = True
+    intents.voice_states = True
+    intents.emojis_and_stickers = True
+    intents.guild_messages = True
     intents.message_content = True
 
     async def run() -> None:
