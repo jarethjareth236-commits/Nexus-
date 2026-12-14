@@ -27,6 +27,16 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "registros": {
         "enabled": False,
         "channel_id": None,
+        "categories": [
+            "miembros",
+            "mensajes",
+            "canales",
+            "roles",
+            "emojis_stickers",
+            "voz",
+            "moderacion",
+            "servidor",
+        ],
     },
 }
 

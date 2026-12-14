@@ -5,9 +5,10 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from nexus.audit import AuditLogEvents
 from nexus.config import ConfigStore
 from nexus.security import JoinRateLimiter, MessageRateLimiter, find_blocked_urls
-from nexus.ui import SecurityPanel, SettingsModal
+from nexus.ui import SecurityPanel
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,7 @@ class NexusBot(commands.Bot):
     async def setup_hook(self) -> None:
         await self.config_store.initialize()
         await self.add_cog(SecurityCommands(self))
+        await self.add_cog(AuditLogEvents(self))
         await self.tree.sync()
 
     async def on_message(self, message: discord.Message) -> None:
@@ -65,9 +67,14 @@ class NexusBot(commands.Bot):
         ):
             try:
                 await message.delete()
-                await self._log(
+                await self._send_audit(
                     message.guild,
-                    f"Se eliminó un enlace no permitido de {message.author.mention}.",
+                    category="moderacion",
+                    title="Enlace bloqueado",
+                    description=(
+                        f"Se eliminó un enlace no permitido de {message.author.mention}."
+                    ),
+                    color=discord.Color.orange(),
                 )
             except discord.Forbidden:
                 logger.warning(
@@ -84,12 +91,16 @@ class NexusBot(commands.Bot):
             settings["join_threshold"],
             settings["interval_seconds"],
         ):
-            await self._log(
+            await self._send_audit(
                 member.guild,
-                f"Alerta antiraid: se detectó una oleada de entradas "
-                f"(al menos {settings['join_threshold']} en "
-                f"{settings['interval_seconds']} segundos). No se tomó ninguna "
-                "medida automática.",
+                category="moderacion",
+                title="Alerta antiraid",
+                description=(
+                    f"Se detectó una oleada de al menos {settings['join_threshold']} "
+                    f"entradas en {settings['interval_seconds']} segundos. "
+                    "No se tomó ninguna medida automática."
+                ),
+                color=discord.Color.orange(),
             )
 
     async def on_member_remove(self, member: discord.Member) -> None:
@@ -123,22 +134,51 @@ class NexusBot(commands.Bot):
                 logger.exception(
                     "No se pudo aplicar timeout en el servidor %s", message.guild.id
                 )
-        await self._log(
+        await self._send_audit(
             message.guild,
-            f"{reason}: {message.author.mention}; "
-            f"timeout {'aplicado' if timeout_applied else 'no aplicado'}.",
+            category="moderacion",
+            title=reason,
+            description=(
+                f"Usuario: {message.author.mention}\n"
+                f"Timeout {'aplicado' if timeout_applied else 'no aplicado'}."
+            ),
+            color=discord.Color.orange(),
         )
 
-    async def _log(self, guild: discord.Guild, text: str) -> None:
+    async def _send_audit(
+        self,
+        guild: discord.Guild,
+        *,
+        category: str,
+        title: str,
+        description: str,
+        color: discord.Color = discord.Color.blurple(),
+        fields: list[tuple[str, str, bool]] | None = None,
+    ) -> None:
         settings = self.config_store.get(guild.id, "registros")
-        if not settings["enabled"] or not settings["channel_id"]:
+        if (
+            not settings["enabled"]
+            or not settings["channel_id"]
+            or category not in settings["categories"]
+        ):
             return
         channel = guild.get_channel(settings["channel_id"])
         if not isinstance(channel, discord.TextChannel):
             logger.warning("El canal de registros configurado ya no existe en %s", guild.id)
             return
+        embed = discord.Embed(
+            title=title[:256],
+            description=description[:4096],
+            color=color,
+            timestamp=discord.utils.utcnow(),
+        )
+        for name, value, inline in fields or []:
+            embed.add_field(name=name[:256], value=value[:1024], inline=inline)
+        embed.set_footer(text=f"{guild.name} · Nexus")
         try:
-            await channel.send(text, allowed_mentions=discord.AllowedMentions.none())
+            await channel.send(
+                embed=embed, allowed_mentions=discord.AllowedMentions.none()
+            )
         except discord.Forbidden:
             logger.warning("No se puede escribir en el canal de registros de %s", guild.id)
         except discord.HTTPException:
@@ -210,7 +250,23 @@ class SecurityCommands(commands.Cog):
             )
         if feature == "registros":
             channel_id = settings["channel_id"]
-            return f"<#{channel_id}>" if channel_id else "Canal no seleccionado"
+            channel = f"<#{channel_id}>" if channel_id else "Canal no seleccionado"
+            category_labels = {
+                "miembros": "miembros",
+                "mensajes": "mensajes",
+                "canales": "canales",
+                "roles": "roles",
+                "emojis_stickers": "emojis/stickers",
+                "voz": "voz",
+                "moderacion": "moderación",
+                "servidor": "servidor",
+            }
+            categories = ", ".join(
+                category_labels[key]
+                for key in settings["categories"]
+                if key in category_labels
+            )
+            return f"{channel}\nEventos: {categories or 'ninguno'}"
         return ""
 
     @app_commands.command(name="antispam", description="Abre el panel antispam")
