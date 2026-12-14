@@ -1,6 +1,7 @@
 import logging
 import re
 import sqlite3
+from datetime import datetime
 
 import discord
 from discord import app_commands
@@ -528,6 +529,703 @@ class LogCategorySelect(discord.ui.Select):
         await interaction.response.edit_message(embed=embed, view=self.view)
         await interaction.followup.send(
             "Categorías de auditoría actualizadas.", ephemeral=True
+        )
+
+
+ANTINUKE_CATEGORY_LABELS = {
+    "canales": "Canales",
+    "roles": "Roles",
+    "expulsiones": "Baneos y expulsiones",
+    "webhooks": "Webhooks",
+    "emojis_stickers": "Emojis y stickers",
+    "hilos": "Hilos y foros",
+    "servidor": "Ajustes del servidor",
+}
+
+ANTINUKE_MODE_LABELS = {
+    "quarantine": "Quitar roles + cuarentena + timeout",
+    "timeout": "Timeout de 24 horas",
+    "dangerous_roles": "Quitar solo roles peligrosos",
+}
+
+
+class AntiNukePanel(discord.ui.View):
+    def __init__(self, bot, guild_id: int) -> None:
+        super().__init__(timeout=300)
+        self.bot = bot
+        self.guild_id = guild_id
+        enabled = bot.config_store.get(guild_id, "antinuke")["enabled"]
+        self.toggle.label = "Desactivar Anti-Nuke" if enabled else "Activar Anti-Nuke"
+        self.toggle.style = (
+            discord.ButtonStyle.danger if enabled else discord.ButtonStyle.success
+        )
+        self.add_item(AntiNukeModeSelect(bot, guild_id))
+        self.add_item(AntiNukeCategorySelect(bot, guild_id))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if (
+            interaction.guild is not None
+            and isinstance(interaction.user, discord.Member)
+            and interaction.user.guild_permissions.administrator
+        ):
+            return True
+        await interaction.response.send_message(
+            "Solo un administrador puede configurar Anti-Nuke.", ephemeral=True
+        )
+        return False
+
+    @discord.ui.button(
+        label="Activar Anti-Nuke",
+        style=discord.ButtonStyle.success,
+        row=0,
+    )
+    async def toggle(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        guild = interaction.guild
+        if guild is None or guild.me is None:
+            await interaction.response.send_message(
+                "No pude verificar el servidor o los permisos del bot.",
+                ephemeral=True,
+            )
+            return
+        current = self.bot.config_store.get(guild.id, "antinuke")
+        enabled = not current["enabled"]
+        if enabled:
+            required = {"view_audit_log": "Ver registro de auditoría"}
+            if current["action_mode"] in {"quarantine", "dangerous_roles"}:
+                required["manage_roles"] = "Gestionar roles"
+            if current["action_mode"] in {"quarantine", "timeout"}:
+                required["moderate_members"] = "Moderar miembros"
+            missing = [
+                label
+                for permission, label in required.items()
+                if not getattr(guild.me.guild_permissions, permission)
+            ]
+            if missing:
+                await interaction.response.send_message(
+                    "No puedo activar Anti-Nuke. Otórgame estos permisos: "
+                    + ", ".join(missing)
+                    + ".",
+                    ephemeral=True,
+                )
+                return
+        try:
+            await self.bot.config_store.update(guild.id, "antinuke", enabled=enabled)
+        except sqlite3.Error:
+            logger.exception("No se pudo cambiar el estado Anti-Nuke")
+            await interaction.response.send_message(
+                "No se pudo guardar el estado Anti-Nuke.", ephemeral=True
+            )
+            return
+        button.label = "Desactivar Anti-Nuke" if enabled else "Activar Anti-Nuke"
+        button.style = (
+            discord.ButtonStyle.danger if enabled else discord.ButtonStyle.success
+        )
+        await interaction.response.edit_message(view=self)
+
+    @discord.ui.button(
+        label="Editar límites",
+        style=discord.ButtonStyle.secondary,
+        row=0,
+    )
+    async def thresholds(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        if interaction.guild is None:
+            await interaction.response.send_message(
+                "Servidor no disponible.", ephemeral=True
+            )
+            return
+        settings = self.bot.config_store.get(interaction.guild.id, "antinuke")
+        await interaction.response.send_modal(
+            AntiNukeSettingsModal(self.bot, settings)
+        )
+
+    @discord.ui.button(
+        label="Personas y roles permitidos",
+        style=discord.ButtonStyle.primary,
+        row=0,
+    )
+    async def whitelist(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        if interaction.guild is None:
+            await interaction.response.send_message(
+                "Servidor no disponible.", ephemeral=True
+            )
+            return
+        settings = self.bot.config_store.get(interaction.guild.id, "antinuke")
+        await interaction.response.send_message(
+            embed=_whitelist_embed(settings),
+            view=WhitelistPanel(self.bot),
+            ephemeral=True,
+        )
+
+
+class AntiNukeSettingsModal(discord.ui.Modal):
+    def __init__(self, bot, settings: dict) -> None:
+        super().__init__(title="Límites Anti-Nuke")
+        self.bot = bot
+        for label, key, maximum in (
+            ("Ventana en segundos (5–60)", "window_seconds", 2),
+            ("Borrados canales/roles (2–20)", "delete_threshold", 2),
+            ("Baneos/expulsiones (2–30)", "member_remove_threshold", 2),
+            ("Canales creados (3–50)", "channel_create_threshold", 2),
+            ("Otros cambios (2–30)", "other_threshold", 2),
+        ):
+            self.add_item(
+                discord.ui.TextInput(
+                    label=label,
+                    custom_id=key,
+                    default=str(settings[key]),
+                    min_length=1,
+                    max_length=maximum,
+                )
+            )
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None or not isinstance(interaction.user, discord.Member):
+            await interaction.response.send_message(
+                "Este panel solo funciona dentro de un servidor.", ephemeral=True
+            )
+            return
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message(
+                "Solo un administrador puede cambiar estos límites.", ephemeral=True
+            )
+            return
+        try:
+            changes = {
+                "window_seconds": _bounded(self.children[0].value, 5, 60, "ventana"),
+                "delete_threshold": _bounded(
+                    self.children[1].value, 2, 20, "borrados"
+                ),
+                "member_remove_threshold": _bounded(
+                    self.children[2].value, 2, 30, "baneos/expulsiones"
+                ),
+                "channel_create_threshold": _bounded(
+                    self.children[3].value, 3, 50, "canales creados"
+                ),
+                "other_threshold": _bounded(
+                    self.children[4].value, 2, 30, "otros cambios"
+                ),
+            }
+        except app_commands.AppCommandError as error:
+            await interaction.response.send_message(str(error), ephemeral=True)
+            return
+        await self.bot.config_store.update(
+            interaction.guild.id, "antinuke", **changes
+        )
+        await interaction.response.send_message(
+            "Límites Anti-Nuke guardados.", ephemeral=True
+        )
+
+    async def on_error(
+        self, interaction: discord.Interaction, error: Exception
+    ) -> None:
+        logger.exception("Error al guardar los límites Anti-Nuke", exc_info=error)
+        if interaction.response.is_done():
+            await interaction.followup.send(
+                "No se pudieron guardar los límites.", ephemeral=True
+            )
+        else:
+            await interaction.response.send_message(
+                "No se pudieron guardar los límites.", ephemeral=True
+            )
+
+
+class AntiNukeModeSelect(discord.ui.Select):
+    def __init__(self, bot, guild_id: int) -> None:
+        current = bot.config_store.get(guild_id, "antinuke")["action_mode"]
+        options = [
+            discord.SelectOption(
+                label=label,
+                value=mode,
+                default=mode == current,
+            )
+            for mode, label in ANTINUKE_MODE_LABELS.items()
+        ]
+        super().__init__(
+            placeholder="Acción al detectar un ataque",
+            min_values=1,
+            max_values=1,
+            options=options,
+            row=1,
+        )
+        self.bot = bot
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            await interaction.response.send_message(
+                "Servidor no disponible.", ephemeral=True
+            )
+            return
+        mode = self.values[0]
+        bot_member = interaction.guild.me
+        if bot_member is not None:
+            required = {"view_audit_log": "Ver registro de auditoría"}
+            if mode in {"quarantine", "dangerous_roles"}:
+                required["manage_roles"] = "Gestionar roles"
+            if mode in {"quarantine", "timeout"}:
+                required["moderate_members"] = "Moderar miembros"
+            missing = [
+                label
+                for permission, label in required.items()
+                if not getattr(bot_member.guild_permissions, permission)
+            ]
+            if missing:
+                await interaction.response.send_message(
+                    "Este modo requiere: " + ", ".join(missing) + ".",
+                    ephemeral=True,
+                )
+                return
+        try:
+            await self.bot.config_store.update(
+                interaction.guild.id, "antinuke", action_mode=mode
+            )
+        except sqlite3.Error:
+            logger.exception("No se pudo guardar el modo Anti-Nuke")
+            await interaction.response.send_message(
+                "No se pudo guardar el modo.", ephemeral=True
+            )
+            return
+        self.options = [
+            discord.SelectOption(
+                label=label,
+                value=key,
+                default=key == mode,
+            )
+            for key, label in ANTINUKE_MODE_LABELS.items()
+        ]
+        await interaction.response.edit_message(view=self.view)
+        await interaction.followup.send(
+            f"Modo Anti-Nuke: **{ANTINUKE_MODE_LABELS[mode]}**.",
+            ephemeral=True,
+        )
+
+
+class AntiNukeCategorySelect(discord.ui.Select):
+    def __init__(self, bot, guild_id: int) -> None:
+        enabled = bot.config_store.get(guild_id, "antinuke")["categories"]
+        options = [
+            discord.SelectOption(
+                label=label,
+                value=key,
+                default=key in enabled,
+            )
+            for key, label in ANTINUKE_CATEGORY_LABELS.items()
+        ]
+        super().__init__(
+            placeholder="Elige qué vigilar",
+            min_values=1,
+            max_values=len(options),
+            options=options,
+            row=2,
+        )
+        self.bot = bot
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            await interaction.response.send_message(
+                "Servidor no disponible.", ephemeral=True
+            )
+            return
+        try:
+            await self.bot.config_store.update(
+                interaction.guild.id,
+                "antinuke",
+                categories=list(self.values),
+            )
+        except sqlite3.Error:
+            logger.exception("No se pudieron guardar las categorías Anti-Nuke")
+            await interaction.response.send_message(
+                "No se pudieron guardar las categorías.", ephemeral=True
+            )
+            return
+        self.options = [
+            discord.SelectOption(
+                label=label,
+                value=key,
+                default=key in self.values,
+            )
+            for key, label in ANTINUKE_CATEGORY_LABELS.items()
+        ]
+        await interaction.response.edit_message(view=self.view)
+        await interaction.followup.send(
+            "Categorías Anti-Nuke actualizadas.", ephemeral=True
+        )
+
+
+class WhitelistPanel(discord.ui.View):
+    def __init__(self, bot) -> None:
+        super().__init__(timeout=300)
+        self.bot = bot
+        self.add_item(WhitelistUserSelect(bot, remove=False))
+        self.add_item(WhitelistUserSelect(bot, remove=True))
+        self.add_item(WhitelistRoleSelect(bot, remove=False))
+        self.add_item(WhitelistRoleSelect(bot, remove=True))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if (
+            interaction.guild is not None
+            and isinstance(interaction.user, discord.Member)
+            and interaction.user.guild_permissions.administrator
+        ):
+            return True
+        await interaction.response.send_message(
+            "Solo un administrador puede editar las listas permitidas.",
+            ephemeral=True,
+        )
+        return False
+
+    @discord.ui.button(
+        label="Lista blanca global (dueño del bot)",
+        style=discord.ButtonStyle.secondary,
+        row=4,
+    )
+    async def global_whitelist(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        if not await self.bot.is_owner(interaction.user):
+            await interaction.response.send_message(
+                "Solo el dueño del bot puede editar la lista blanca global.",
+                ephemeral=True,
+            )
+            return
+        users = sorted(self.bot.config_store.global_trusted_users())
+        await interaction.response.send_message(
+            embed=_global_whitelist_embed(users),
+            view=GlobalWhitelistPanel(self.bot),
+            ephemeral=True,
+        )
+
+
+def _whitelist_embed(settings: dict) -> discord.Embed:
+    embed = discord.Embed(
+        title="Anti-Nuke · Listas permitidas",
+        description=(
+            "El dueño siempre queda exento. Las listas evitan el límite normal; la "
+            "última defensa aún actúa si se duplica."
+        ),
+        color=discord.Color.blurple(),
+    )
+    embed.add_field(
+        name="Personas",
+        value=f"{len(settings['trusted_users'])}/50",
+        inline=True,
+    )
+    embed.add_field(
+        name="Roles",
+        value=f"{len(settings['trusted_roles'])}/25",
+        inline=True,
+    )
+    return embed
+
+
+def _global_whitelist_embed(user_ids: list[int]) -> discord.Embed:
+    embed = discord.Embed(
+        title="Anti-Nuke · Lista blanca global",
+        description=(
+            "Solo el dueño del bot puede editar esta lista. Sus miembros evitan los "
+            "límites normales, pero no la última defensa."
+        ),
+        color=discord.Color.blurple(),
+    )
+    embed.add_field(name="Personas", value=f"{len(user_ids)}/50", inline=False)
+    if user_ids:
+        embed.add_field(
+            name="IDs permitidos",
+            value=", ".join(str(user_id) for user_id in user_ids)[:1024],
+            inline=False,
+        )
+    return embed
+
+
+class GlobalWhitelistPanel(discord.ui.View):
+    def __init__(self, bot) -> None:
+        super().__init__(timeout=300)
+        self.bot = bot
+        self.add_item(GlobalWhitelistUserSelect(bot, remove=False))
+        self.add_item(GlobalWhitelistUserSelect(bot, remove=True))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if await self.bot.is_owner(interaction.user):
+            return True
+        await interaction.response.send_message(
+            "Solo el dueño del bot puede editar la lista blanca global.",
+            ephemeral=True,
+        )
+        return False
+
+
+class GlobalWhitelistUserSelect(discord.ui.UserSelect):
+    def __init__(self, bot, *, remove: bool) -> None:
+        super().__init__(
+            placeholder=(
+                "Quitar de la lista global"
+                if remove
+                else "Añadir a la lista global"
+            ),
+            min_values=1,
+            max_values=25,
+        )
+        self.bot = bot
+        self.remove = remove
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        current = self.bot.config_store.global_trusted_users()
+        selected = {user.id for user in self.values}
+        if self.remove:
+            updated = sorted(current - selected)
+        else:
+            updated = sorted(current | selected)
+            if len(updated) > 50:
+                await interaction.response.send_message(
+                    "La lista global admite hasta 50 personas.", ephemeral=True
+                )
+                return
+        try:
+            await self.bot.config_store.set_global_trusted_users(updated)
+        except sqlite3.Error:
+            logger.exception("No se pudo guardar la lista blanca global")
+            await interaction.response.send_message(
+                "No se pudo guardar la lista global.", ephemeral=True
+            )
+            return
+        await interaction.response.edit_message(
+            embed=_global_whitelist_embed(updated),
+            view=GlobalWhitelistPanel(self.bot),
+        )
+        await interaction.followup.send(
+            "Lista blanca global actualizada.", ephemeral=True
+        )
+
+
+class WhitelistUserSelect(discord.ui.UserSelect):
+    def __init__(self, bot, *, remove: bool) -> None:
+        super().__init__(
+            placeholder=(
+                "Quitar personas permitidas"
+                if remove
+                else "Añadir personas permitidas"
+            ),
+            min_values=1,
+            max_values=25,
+        )
+        self.bot = bot
+        self.remove = remove
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            await interaction.response.send_message(
+                "Servidor no disponible.", ephemeral=True
+            )
+            return
+        settings = self.bot.config_store.get(interaction.guild.id, "antinuke")
+        selected = {user.id for user in self.values}
+        current = list(settings["trusted_users"])
+        if self.remove:
+            updated = [user_id for user_id in current if user_id not in selected]
+        else:
+            updated = list(dict.fromkeys([*current, *selected]))
+            if len(updated) > 50:
+                await interaction.response.send_message(
+                    "La lista admite hasta 50 personas.", ephemeral=True
+                )
+                return
+        await self._save_and_refresh(interaction, updated)
+
+    async def _save_and_refresh(
+        self, interaction: discord.Interaction, updated: list[int]
+    ) -> None:
+        try:
+            settings = await self.bot.config_store.update(
+                interaction.guild.id, "antinuke", trusted_users=updated
+            )
+        except sqlite3.Error:
+            logger.exception("No se pudo guardar la lista de personas permitidas")
+            await interaction.response.send_message(
+                "No se pudo guardar la lista.", ephemeral=True
+            )
+            return
+        await interaction.response.edit_message(
+            embed=_whitelist_embed(settings),
+            view=WhitelistPanel(self.bot),
+        )
+        await interaction.followup.send(
+            "Lista de personas actualizada.", ephemeral=True
+        )
+
+
+class WhitelistRoleSelect(discord.ui.RoleSelect):
+    def __init__(self, bot, *, remove: bool) -> None:
+        super().__init__(
+            placeholder=(
+                "Quitar roles permitidos" if remove else "Añadir roles permitidos"
+            ),
+            min_values=1,
+            max_values=25,
+            row=2 if remove else 3,
+        )
+        self.bot = bot
+        self.remove = remove
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            await interaction.response.send_message(
+                "Servidor no disponible.", ephemeral=True
+            )
+            return
+        settings = self.bot.config_store.get(interaction.guild.id, "antinuke")
+        selected = {role.id for role in self.values}
+        current = list(settings["trusted_roles"])
+        if self.remove:
+            updated = [role_id for role_id in current if role_id not in selected]
+        else:
+            updated = list(dict.fromkeys([*current, *selected]))
+            if len(updated) > 25:
+                await interaction.response.send_message(
+                    "La lista admite hasta 25 roles.", ephemeral=True
+                )
+                return
+        try:
+            settings = await self.bot.config_store.update(
+                interaction.guild.id, "antinuke", trusted_roles=updated
+            )
+        except sqlite3.Error:
+            logger.exception("No se pudo guardar la lista de roles permitidos")
+            await interaction.response.send_message(
+                "No se pudo guardar la lista.", ephemeral=True
+            )
+            return
+        await interaction.response.edit_message(
+            embed=_whitelist_embed(settings),
+            view=WhitelistPanel(self.bot),
+        )
+        await interaction.followup.send(
+            "Lista de roles actualizada.", ephemeral=True
+        )
+
+
+class RestoreActionView(discord.ui.View):
+    def __init__(self, bot, action_id: int, guild_id: int, member_id: int) -> None:
+        super().__init__(timeout=None)
+        self.bot = bot
+        self.action_id = action_id
+        self.guild_id = guild_id
+        self.member_id = member_id
+        self.add_item(RestoreActionButton(self))
+
+
+class RestoreActionButton(discord.ui.Button):
+    def __init__(self, view: RestoreActionView) -> None:
+        super().__init__(
+            label="Restaurar roles y quitar contención",
+            style=discord.ButtonStyle.success,
+            custom_id=f"nexus:antinuke:restore:{view.action_id}",
+        )
+        self.parent_view = view
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        view = self.parent_view
+        guild = view.bot.get_guild(view.guild_id)
+        if guild is None:
+            await interaction.response.send_message(
+                "El servidor no está disponible en este momento.", ephemeral=True
+            )
+            return
+        if interaction.user.id != guild.owner_id:
+            await interaction.response.send_message(
+                "Solo el dueño del servidor puede restaurar esta acción.",
+                ephemeral=True,
+            )
+            return
+        action = await view.bot.config_store.get_antinuke_action(view.action_id)
+        if action is None or action["restored"]:
+            await interaction.response.send_message(
+                "Esta acción ya fue restaurada o no está disponible.",
+                ephemeral=True,
+            )
+            return
+        guild = view.bot.get_guild(action["guild_id"])
+        if guild is None:
+            await interaction.response.send_message(
+                "El servidor no está disponible en este momento.", ephemeral=True
+            )
+            return
+        member = guild.get_member(action["member_id"])
+        if member is None:
+            try:
+                member = await guild.fetch_member(action["member_id"])
+            except discord.NotFound:
+                await interaction.response.send_message(
+                    "La persona ya no está en el servidor; no puedo restaurar sus roles.",
+                    ephemeral=True,
+                )
+                return
+            except discord.HTTPException:
+                logger.exception("No se pudo obtener el miembro para restaurar Anti-Nuke")
+                await interaction.response.send_message(
+                    "No pude consultar al miembro. Inténtalo más tarde.",
+                    ephemeral=True,
+                )
+                return
+
+        roles = [
+            role
+            for role_id in action["role_ids"]
+            if (role := guild.get_role(role_id)) is not None
+        ]
+        quarantine_role = (
+            guild.get_role(action["quarantine_role_id"])
+            if action["quarantine_role_id"]
+            else None
+        )
+        try:
+            if roles:
+                await member.add_roles(*roles, reason="Restauración Anti-Nuke por el dueño")
+            if quarantine_role is not None and quarantine_role in member.roles:
+                await member.remove_roles(
+                    quarantine_role, reason="Restauración Anti-Nuke por el dueño"
+                )
+            if action["mode"] in {"quarantine", "timeout"}:
+                previous_timeout = action["previous_timeout_until"]
+                await member.timeout(
+                    datetime.fromisoformat(previous_timeout)
+                    if previous_timeout
+                    else None,
+                    reason="Restauración Anti-Nuke por el dueño",
+                )
+        except discord.Forbidden:
+            await interaction.response.send_message(
+                "Discord no permitió restaurar el estado. Comprueba los permisos y "
+                "la posición del rol del bot.",
+                ephemeral=True,
+            )
+            return
+        except discord.HTTPException:
+            logger.exception("Falló la restauración Anti-Nuke %s", view.action_id)
+            await interaction.response.send_message(
+                "Discord no pudo completar la restauración. Inténtalo de nuevo.",
+                ephemeral=True,
+            )
+            return
+        try:
+            await view.bot.config_store.mark_antinuke_action_restored(view.action_id)
+        except sqlite3.Error:
+            logger.exception("No se pudo guardar el estado restaurado Anti-Nuke")
+            await interaction.response.send_message(
+                "Roles restaurados, pero no pude registrar la restauración. "
+                "Si vuelve a aparecer el botón, ya puedes ignorarlo.",
+                ephemeral=True,
+            )
+            return
+        self.disabled = True
+        await interaction.response.edit_message(
+            content="Roles restaurados y contención retirada.",
+            embed=None,
+            view=view,
         )
 
 

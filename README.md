@@ -11,6 +11,9 @@ en SQLite y quedan desactivados inicialmente para evitar cambios inesperados.
   ni bloquea el servidor automáticamente.
 - `/enlaces`: elimina enlaces que no pertenezcan a los dominios permitidos.
 - `/menciones`: elimina mensajes con demasiadas menciones y aplica un timeout breve.
+- `/antinuke`: vigila acciones masivas en canales, roles, expulsiones, webhooks,
+  emojis/stickers, hilos y ajustes del servidor; permite elegir límites y respuesta.
+- `/antinuke-global`: permite al dueño del bot editar la lista blanca global.
 - `/registros`: elige un canal existente o crea un canal privado `nexus-registros`;
   permite activar/desactivar los registros y seleccionar sus categorías.
 
@@ -19,6 +22,20 @@ apodo y roles, mensajes editados/eliminados (sin guardar su contenido), cambios 
 canales, hilos y permisos, roles, emojis y stickers, actividad de voz, moderación y
 cambios del servidor. Las categorías se pueden seleccionar desde el panel de
 `/registros`.
+
+Anti-Nuke requiere **Ver registro de auditoría**. Según el modo elegido también
+necesita **Gestionar roles** o **Moderar miembros**; el rol superior del bot debe
+estar por encima de los roles que tenga que retirar. El dueño del servidor siempre
+queda exento; las listas por servidor se editan en `/antinuke` y la global, que solo
+puede editar el dueño del bot, en `/antinuke-global`. Las listas activan la última
+defensa al doble del límite. Al detectar un ataque, envía al dueño un DM con
+un botón persistente para restaurar los roles y el timeout registrados. Discord no
+permite recuperar automáticamente los mensajes, canales u otros objetos que el
+atacante haya eliminado.
+Los valores iniciales son 3 borrados de canales/roles, 5 expulsiones/baneos o 12
+canales creados en 10 segundos; otros cambios usan el límite inicial de 5 en 10
+segundos. La respuesta se puede configurar entre cuarentena, timeout o retirar solo
+roles peligrosos.
 El canal automático oculta su contenido al público y lo permite ver al bot y a los
 roles con permisos de administrador, gestionar servidor o gestionar mensajes.
 
@@ -37,7 +54,9 @@ no oculta el error.
 - Permisos del bot: ver canales, enviar mensajes, leer el historial, gestionar
   mensajes y moderar miembros. Para crear el canal privado de registros, también
   permitir **Gestionar canales**. Para configurar registros en un canal existente,
-  permitir ver y enviar mensajes e insertar enlaces/embeds en ese canal.
+  permitir ver y enviar mensajes e insertar enlaces/embeds en ese canal. Para
+  Anti-Nuke, permitir **Ver registro de auditoría**, **Gestionar roles** y, si usas
+  cuarentena o timeout, **Moderar miembros**.
 
 ## Inicio
 
