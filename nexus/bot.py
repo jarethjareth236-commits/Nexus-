@@ -1,0 +1,244 @@
+import logging
+from datetime import timedelta
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+from nexus.config import ConfigStore
+from nexus.security import JoinRateLimiter, MessageRateLimiter, find_blocked_urls
+from nexus.ui import SecurityPanel, SettingsModal
+
+logger = logging.getLogger(__name__)
+
+
+class NexusBot(commands.Bot):
+    def __init__(self, *, intents: discord.Intents) -> None:
+        super().__init__(command_prefix=commands.when_mentioned, intents=intents)
+        self.config_store = ConfigStore()
+        self.message_limiter = MessageRateLimiter()
+        self.join_limiter = JoinRateLimiter()
+
+    async def setup_hook(self) -> None:
+        await self.config_store.initialize()
+        await self.add_cog(SecurityCommands(self))
+        await self.tree.sync()
+
+    async def on_message(self, message: discord.Message) -> None:
+        if not message.guild or message.author.bot:
+            return
+
+        guild_id = message.guild.id
+        user_id = message.author.id
+        antispam = self.config_store.get(guild_id, "antispam")
+        mentions = self.config_store.get(guild_id, "menciones")
+        links = self.config_store.get(guild_id, "enlaces")
+
+        if antispam["enabled"] and self.message_limiter.exceeded(
+            guild_id,
+            user_id,
+            antispam["max_messages"],
+            antispam["interval_seconds"],
+        ):
+            await self._moderate(
+                message,
+                timedelta(minutes=antispam["timeout_minutes"]),
+                "Flood de mensajes",
+            )
+            return
+
+        mention_count = (
+            len(message.mentions)
+            + len(message.role_mentions)
+            + int(message.mention_everyone)
+        )
+        if mentions["enabled"] and mention_count > mentions["max_mentions"]:
+            await self._moderate(
+                message,
+                timedelta(minutes=mentions["timeout_minutes"]),
+                "Exceso de menciones",
+            )
+            return
+
+        if links["enabled"] and find_blocked_urls(
+            message.content, links["allowed_domains"]
+        ):
+            try:
+                await message.delete()
+                await self._log(
+                    message.guild,
+                    f"Se eliminó un enlace no permitido de {message.author.mention}.",
+                )
+            except discord.Forbidden:
+                logger.warning(
+                    "Falta el permiso para borrar mensajes en el servidor %s",
+                    guild_id,
+                )
+            except discord.HTTPException:
+                logger.exception("No se pudo borrar un enlace en el servidor %s", guild_id)
+
+    async def on_member_join(self, member: discord.Member) -> None:
+        settings = self.config_store.get(member.guild.id, "antiraid")
+        if settings["enabled"] and self.join_limiter.exceeded(
+            member.guild.id,
+            settings["join_threshold"],
+            settings["interval_seconds"],
+        ):
+            await self._log(
+                member.guild,
+                f"Alerta antiraid: se detectó una oleada de entradas "
+                f"(al menos {settings['join_threshold']} en "
+                f"{settings['interval_seconds']} segundos). No se tomó ninguna "
+                "medida automática.",
+            )
+
+    async def on_member_remove(self, member: discord.Member) -> None:
+        self.message_limiter.forget_user(member.guild.id, member.id)
+
+    async def _moderate(
+        self, message: discord.Message, duration: timedelta, reason: str
+    ) -> None:
+        try:
+            await message.delete()
+        except discord.Forbidden:
+            logger.warning(
+                "Falta gestionar mensajes en el servidor %s", message.guild.id
+            )
+        except discord.HTTPException:
+            logger.exception(
+                "No se pudo borrar el mensaje en el servidor %s", message.guild.id
+            )
+
+        timeout_applied = False
+        if isinstance(message.author, discord.Member):
+            try:
+                await message.author.timeout(duration, reason=reason)
+                timeout_applied = True
+            except discord.Forbidden:
+                logger.warning(
+                    "Falta moderar miembros o el rol es demasiado bajo en el servidor %s",
+                    message.guild.id,
+                )
+            except discord.HTTPException:
+                logger.exception(
+                    "No se pudo aplicar timeout en el servidor %s", message.guild.id
+                )
+        await self._log(
+            message.guild,
+            f"{reason}: {message.author.mention}; "
+            f"timeout {'aplicado' if timeout_applied else 'no aplicado'}.",
+        )
+
+    async def _log(self, guild: discord.Guild, text: str) -> None:
+        settings = self.config_store.get(guild.id, "registros")
+        if not settings["enabled"] or not settings["channel_id"]:
+            return
+        channel = guild.get_channel(settings["channel_id"])
+        if not isinstance(channel, discord.TextChannel):
+            logger.warning("El canal de registros configurado ya no existe en %s", guild.id)
+            return
+        try:
+            await channel.send(text, allowed_mentions=discord.AllowedMentions.none())
+        except discord.Forbidden:
+            logger.warning("No se puede escribir en el canal de registros de %s", guild.id)
+        except discord.HTTPException:
+            logger.exception("No se pudo enviar un registro al servidor %s", guild.id)
+
+
+class SecurityCommands(commands.Cog):
+    def __init__(self, bot: NexusBot) -> None:
+        self.bot = bot
+
+    async def _open_panel(
+        self, interaction: discord.Interaction, feature: str
+    ) -> None:
+        if interaction.guild is None or not isinstance(
+            interaction.user, discord.Member
+        ):
+            await interaction.response.send_message(
+                "Este comando solo funciona dentro de un servidor.", ephemeral=True
+            )
+            return
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message(
+                "Solo un administrador puede configurar estas protecciones.",
+                ephemeral=True,
+            )
+            return
+
+        settings = self.bot.config_store.get(interaction.guild.id, feature)
+        embed = discord.Embed(
+            title=f"Panel de configuración · {feature.capitalize()}",
+            description=(
+                "Configura esta protección. Los cambios se aplican solo a este servidor."
+            ),
+            color=discord.Color.blurple(),
+        )
+        embed.add_field(
+            name="Estado",
+            value="Activado" if settings["enabled"] else "Desactivado",
+            inline=True,
+        )
+        details = self._settings_summary(feature, settings)
+        if details:
+            embed.add_field(name="Ajustes actuales", value=details, inline=False)
+        await interaction.response.send_message(
+            embed=embed,
+            view=SecurityPanel(self.bot, feature, interaction.guild.id),
+            ephemeral=True,
+        )
+
+    @staticmethod
+    def _settings_summary(feature: str, settings: dict) -> str:
+        if feature == "antispam":
+            return (
+                f"{settings['max_messages']} mensajes / "
+                f"{settings['interval_seconds']} s; timeout "
+                f"{settings['timeout_minutes']} min"
+            )
+        if feature == "antiraid":
+            return (
+                f"{settings['join_threshold']} entradas / "
+                f"{settings['interval_seconds']} s"
+            )
+        if feature == "enlaces":
+            return ", ".join(settings["allowed_domains"]) or "Sin dominios permitidos"
+        if feature == "menciones":
+            return (
+                f"Máximo {settings['max_mentions']} menciones; timeout "
+                f"{settings['timeout_minutes']} min"
+            )
+        if feature == "registros":
+            channel_id = settings["channel_id"]
+            return f"<#{channel_id}>" if channel_id else "Canal no seleccionado"
+        return ""
+
+    @app_commands.command(name="antispam", description="Abre el panel antispam")
+    @app_commands.guild_only()
+    @app_commands.default_permissions(administrator=True)
+    async def antispam(self, interaction: discord.Interaction) -> None:
+        await self._open_panel(interaction, "antispam")
+
+    @app_commands.command(name="antiraid", description="Abre el panel antiraid")
+    @app_commands.guild_only()
+    @app_commands.default_permissions(administrator=True)
+    async def antiraid(self, interaction: discord.Interaction) -> None:
+        await self._open_panel(interaction, "antiraid")
+
+    @app_commands.command(name="enlaces", description="Abre el panel de enlaces")
+    @app_commands.guild_only()
+    @app_commands.default_permissions(administrator=True)
+    async def enlaces(self, interaction: discord.Interaction) -> None:
+        await self._open_panel(interaction, "enlaces")
+
+    @app_commands.command(name="menciones", description="Abre el panel de menciones")
+    @app_commands.guild_only()
+    @app_commands.default_permissions(administrator=True)
+    async def menciones(self, interaction: discord.Interaction) -> None:
+        await self._open_panel(interaction, "menciones")
+
+    @app_commands.command(name="registros", description="Abre el panel de registros")
+    @app_commands.guild_only()
+    @app_commands.default_permissions(administrator=True)
+    async def registros(self, interaction: discord.Interaction) -> None:
+        await self._open_panel(interaction, "registros")
