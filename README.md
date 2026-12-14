@@ -1,2 +1,59 @@
-# Nexus-
-Será para tu seguridad de discord muy exelente y buena la protección 
+# Nexus Security Bot
+
+Bot de Discord para configurar protecciones por servidor mediante paneles privados
+de administrador. Cada comando de protección abre su panel; los ajustes se guardan
+en SQLite y quedan desactivados inicialmente para evitar cambios inesperados.
+
+## Protecciones
+
+- `/antispam`: detecta mensajes repetidos y aplica un timeout cuando está activado.
+- `/antiraid`: avisa al canal de registro de picos de entradas; no expulsa miembros
+  ni bloquea el servidor automáticamente.
+- `/enlaces`: elimina enlaces que no pertenezcan a los dominios permitidos.
+- `/menciones`: elimina mensajes con demasiadas menciones y aplica un timeout breve.
+- `/registros`: selecciona el canal para avisos y acciones de moderación.
+
+Los comandos y paneles requieren que quien los use sea administrador del servidor.
+Los paneles son efímeros y se cierran tras tres minutos. Las protecciones necesitan
+los permisos de Discord indicados abajo; si falta un permiso, el bot lo registra y
+no oculta el error.
+
+## Requisitos
+
+- Python 3.11 o posterior.
+- Una aplicación de bot de Discord y su token.
+- Intención privilegiada **Message Content Intent** activada en el portal de
+  desarrolladores de Discord. El bot la necesita para detectar enlaces, spam y
+  exceso de menciones.
+- Permisos del bot: ver canales, enviar mensajes, leer el historial, gestionar
+  mensajes y moderar miembros. Para configurar registros, permitir ver y enviar
+  mensajes en el canal seleccionado.
+
+## Inicio
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+```
+
+Define `DISCORD_TOKEN` en `.env` y ejecuta:
+
+```bash
+python -m nexus
+```
+
+No publiques ni compartas el token. La base `nexus.db` se crea localmente y no
+almacena contenido de mensajes. Los valores predeterminados son conservadores:
+las protecciones permanecen desactivadas hasta que un administrador las habilita.
+
+## Seguridad operativa
+
+- Usa un token guardado en variable de entorno, nunca en el código.
+- Concede al bot solo los permisos y el rol mínimos que necesite.
+- Revisa los permisos del canal de registro y limita su acceso a moderadores.
+- La detección de oleadas de entradas solo alerta; un administrador decide si
+  activa medidas adicionales.
+- La protección de mensajes solo procesa eventos en memoria y no conserva su
+  contenido.
