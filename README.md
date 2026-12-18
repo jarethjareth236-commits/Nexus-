@@ -18,9 +18,14 @@ en SQLite y quedan desactivados inicialmente para evitar cambios inesperados.
   permite activar/desactivar los registros y seleccionar sus categorías.
 - `/ban`, `/kick`, `/mute` y `/purge`: muestran una confirmación privada antes de
   realizar la acción y verifican permisos y jerarquía de roles.
-- `/mensaje`: abre un formulario para redactar un mensaje, enseña una vista previa
-  privada y solo lo publica tras confirmar. Requiere **Gestionar mensajes**; las
-  menciones masivas quedan desactivadas.
+- `/mensaje`: abre un formulario para redactar y confirmar un mensaje. Se puede
+  indicar un ID o enlace de un mensaje del bot para editarlo o publicar el texto
+  como mensaje nuevo. Requiere **Gestionar mensajes**; las menciones masivas quedan
+  desactivadas.
+- `/updates`: prepara un anuncio con título y texto, más descripción y pie
+  opcionales, y muestra una vista previa privada para confirmar su publicación
+  como Embed. Requiere **Gestionar mensajes** y el permiso del bot para insertar
+  enlaces (Embeds) en el canal.
 
 El catálogo web de esta versión está en `docs/index.html`; se puede previsualizar
 abriendo el archivo en un navegador o publicar como sitio estático usando GitHub

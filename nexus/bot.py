@@ -8,7 +8,7 @@ from discord.ext import commands
 from nexus.antinuke import AntiNukeCog
 from nexus.audit import AuditLogEvents
 from nexus.config import ConfigStore
-from nexus.message_command import MessageCommand
+from nexus.message_command import MessageCommand, UpdatesCommand
 from nexus.moderation import ModerationCommands
 from nexus.security import JoinRateLimiter, MessageRateLimiter, find_blocked_urls
 from nexus.ui import SecurityPanel
@@ -30,6 +30,7 @@ class NexusBot(commands.Bot):
         await self.add_cog(AntiNukeCog(self))
         await self.add_cog(ModerationCommands(self))
         await self.add_cog(MessageCommand())
+        await self.add_cog(UpdatesCommand())
         await self.tree.sync()
 
     async def on_message(self, message: discord.Message) -> None:
