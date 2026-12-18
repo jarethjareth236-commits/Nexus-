@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11131b">
+  <meta name="description" content="Catálogo de comandos de Nexus, el bot de seguridad y moderación para Discord.">
+  <title>Comandos de Nexus</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #11131b;
+      color: #f3f4f8;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      --panel: #191c27;
+      --border: #2a2e3b;
+      --muted: #a4a9ba;
+      --accent: #9c8cff;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; }
+    a { color: inherit; }
+    .wrap { width: min(100% - 32px, 920px); margin: 0 auto; padding: 34px 0 64px; }
+    header { margin-bottom: 24px; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .mark {
+      display: grid; width: 42px; height: 42px; place-items: center;
+      border: 1px solid #554b88; border-radius: 14px; color: #d3cbff;
+      background: linear-gradient(145deg, #332c57, #211f32); font-weight: 800;
+    }
+    h1 { margin: 0; font-size: 1.25rem; letter-spacing: -.03em; }
+    .eyebrow { margin: 3px 0 0; color: var(--muted); font-size: .82rem; }
+    .intro {
+      margin: 28px 0 20px; padding: 28px; border: 1px solid var(--border);
+      border-radius: 20px; background: radial-gradient(ellipse at top right, #292448, var(--panel) 64%);
+    }
+    .intro h2 { margin: 0 0 8px; font-size: clamp(1.6rem, 6vw, 2.2rem); letter-spacing: -.04em; }
+    .intro p { max-width: 620px; margin: 0; color: var(--muted); line-height: 1.6; }
+    .controls { display: grid; gap: 12px; margin: 18px 0; }
+    .search {
+      width: 100%; padding: 13px 15px; border: 1px solid var(--border);
+      border-radius: 12px; background: #171923; color: inherit; font: inherit;
+    }
+    .search:focus-visible, button:focus-visible, summary:focus-visible {
+      outline: 2px solid var(--accent); outline-offset: 2px;
+    }
+    .filters { display: flex; gap: 8px; overflow-x: auto; padding: 2px 1px 5px; }
+    .filter {
+      flex: 0 0 auto; padding: 8px 12px; border: 1px solid var(--border);
+      border-radius: 999px; background: #171923; color: var(--muted);
+      font: inherit; font-size: .86rem; cursor: pointer;
+    }
+    .filter[aria-pressed="true"] { border-color: #7265bc; background: #292442; color: #e7e2ff; }
+    .results { margin: 12px 0; color: var(--muted); font-size: .85rem; }
+    .category { margin: 24px 0; }
+    .category h2 { margin: 0 0 10px; font-size: 1rem; color: #dcdfea; }
+    .command {
+      overflow: hidden; margin: 8px 0; border: 1px solid var(--border);
+      border-radius: 13px; background: var(--panel);
+    }
+    summary {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 15px 16px; cursor: pointer; list-style: none;
+    }
+    summary::-webkit-details-marker { display: none; }
+    summary::after { content: "+"; color: var(--muted); font-size: 1.2rem; }
+    details[open] summary::after { content: "−"; }
+    code { color: #c9c0ff; font: 600 .92rem ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .tag { color: var(--muted); font-size: .75rem; }
+    .description { padding: 0 16px 16px; color: var(--muted); line-height: 1.55; }
+    .description p { margin: 0; }
+    .empty { padding: 24px 16px; border: 1px dashed var(--border); border-radius: 13px; color: var(--muted); text-align: center; }
+    footer { margin-top: 40px; color: var(--muted); font-size: .8rem; line-height: 1.5; text-align: center; }
+    [hidden] { display: none !important; }
+    @media (min-width: 680px) {
+      .wrap { padding-top: 48px; }
+      .controls { grid-template-columns: minmax(240px, 1fr) auto; align-items: center; }
+      .filters { justify-content: flex-end; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <div class="brand">
+        <div class="mark" aria-hidden="true">N</div>
+        <div>
+          <h1>Nexus</h1>
+          <p class="eyebrow">Seguridad y moderación para Discord</p>
+        </div>
+      </div>
+    </header>
+    <section class="intro" aria-labelledby="page-title">
+      <h2 id="page-title">Comandos</h2>
+      <p>Busca un comando o explora las categorías. Las acciones de moderación muestran un panel privado para confirmar antes de ejecutarse.</p>
+    </section>
+    <div class="controls">
+      <input class="search" id="search" type="search" placeholder="Buscar comandos..." aria-label="Buscar comandos">
+      <nav class="filters" aria-label="Filtrar por categoría">
+        <button class="filter" type="button" aria-pressed="true" data-filter="all">Todos</button>
+        <button class="filter" type="button" aria-pressed="false" data-filter="seguridad">Seguridad</button>
+        <button class="filter" type="button" aria-pressed="false" data-filter="moderacion">Moderación</button>
+        <button class="filter" type="button" aria-pressed="false" data-filter="configuracion">Configuración</button>
+      </nav>
+    </div>
+    <p class="results" id="results" aria-live="polite"></p>
+
+    <section class="category" data-category="seguridad">
+      <h2>Seguridad</h2>
+      <details class="command" data-name="antispam spam flood mensajes protección">
+        <summary><code>/antispam</code><span class="tag">Panel de protección</span></summary>
+        <div class="description"><p>Configura detección de spam, límite de mensajes y timeout automático.</p></div>
+      </details>
+      <details class="command" data-name="antiraid raid entradas miembros protección">
+        <summary><code>/antiraid</code><span class="tag">Panel de protección</span></summary>
+        <div class="description"><p>Configura alertas ante oleadas de entradas al servidor.</p></div>
+      </details>
+      <details class="command" data-name="enlaces links dominios protección">
+        <summary><code>/enlaces</code><span class="tag">Panel de protección</span></summary>
+        <div class="description"><p>Gestiona el filtro de enlaces y la lista de dominios permitidos.</p></div>
+      </details>
+      <details class="command" data-name="menciones menciones masivas protección">
+        <summary><code>/menciones</code><span class="tag">Panel de protección</span></summary>
+        <div class="description"><p>Configura el límite de menciones por mensaje y su respuesta.</p></div>
+      </details>
+      <details class="command" data-name="antinuke anti nuke ataques canales roles">
+        <summary><code>/antinuke</code><span class="tag">Panel de protección</span></summary>
+        <div class="description"><p>Ajusta límites de detección, respuesta y lista de confianza para proteger el servidor de acciones destructivas masivas.</p></div>
+      </details>
+      <details class="command" data-name="antinuke-global lista confianza global propietario">
+        <summary><code>/antinuke-global</code><span class="tag">Dueño del bot</span></summary>
+        <div class="description"><p>Administra la lista global de usuarios de confianza del Anti-Nuke. Solo disponible para el dueño de la aplicación.</p></div>
+      </details>
+    </section>
+
+    <section class="category" data-category="moderacion">
+      <h2>Moderación</h2>
+      <details class="command" data-name="ban baneo usuario motivo">
+        <summary><code>/ban</code><span class="tag">Acción con confirmación</span></summary>
+        <div class="description"><p>Abre una confirmación privada para banear a un miembro con motivo opcional.</p></div>
+      </details>
+      <details class="command" data-name="kick expulsar usuario motivo">
+        <summary><code>/kick</code><span class="tag">Acción con confirmación</span></summary>
+        <div class="description"><p>Abre una confirmación privada para expulsar a un miembro con motivo opcional.</p></div>
+      </details>
+      <details class="command" data-name="mute timeout silenciar minutos usuario">
+        <summary><code>/mute</code><span class="tag">Acción con confirmación</span></summary>
+        <div class="description"><p>Abre una confirmación privada para aplicar timeout entre 1 minuto y 28 días.</p></div>
+      </details>
+      <details class="command" data-name="purge limpiar borrar mensajes cantidad canal">
+        <summary><code>/purge</code><span class="tag">Acción con confirmación</span></summary>
+        <div class="description"><p>Abre una confirmación privada para borrar hasta 100 mensajes de un canal de texto.</p></div>
+      </details>
+    </section>
+
+    <section class="category" data-category="configuracion">
+      <h2>Configuración</h2>
+      <details class="command" data-name="registros logs auditoría canal eventos">
+        <summary><code>/registros</code><span class="tag">Panel de configuración</span></summary>
+        <div class="description"><p>Selecciona el canal de auditoría, activa registros en Embeds y configura las categorías de eventos.</p></div>
+      </details>
+      <details class="command" data-name="mensaje escribir redactar enviar anuncio">
+        <summary><code>/mensaje</code><span class="tag">Redacción con vista previa</span></summary>
+        <div class="description"><p>Abre un formulario para escribir un mensaje y una vista previa privada para confirmarlo antes de publicarlo en el canal actual.</p></div>
+      </details>
+    </section>
+    <p class="empty" id="empty" hidden>No hay comandos que coincidan con la búsqueda.</p>
+    <footer>El catálogo refleja los comandos disponibles en esta versión de Nexus. Se requieren permisos adecuados de Discord para configurar protecciones y moderar.</footer>
+  </main>
+  <script>
+    const search = document.querySelector("#search");
+    const buttons = [...document.querySelectorAll(".filter")];
+    const categories = [...document.querySelectorAll(".category")];
+    const commands = [...document.querySelectorAll(".command")];
+    const results = document.querySelector("#results");
+    const empty = document.querySelector("#empty");
+    let activeFilter = "all";
+
+    function updateCatalog() {
+      const query = search.value.trim().toLocaleLowerCase("es");
+      let visible = 0;
+      for (const card of commands) {
+        const category = card.closest(".category").dataset.category;
+        const matches = (activeFilter === "all" || category === activeFilter)
+          && (!query || `${card.dataset.name} ${card.textContent}`.toLocaleLowerCase("es").includes(query));
+        card.hidden = !matches;
+        if (matches) visible += 1;
+      }
+      for (const section of categories) {
+        section.hidden = !section.querySelector(".command:not([hidden])");
+      }
+      results.textContent = `${visible} ${visible === 1 ? "comando disponible" : "comandos disponibles"}`;
+      empty.hidden = visible !== 0;
+    }
+
+    search.addEventListener("input", updateCatalog);
+    for (const button of buttons) {
+      button.addEventListener("click", () => {
+        activeFilter = button.dataset.filter;
+        for (const filter of buttons) {
+          filter.setAttribute("aria-pressed", String(filter === button));
+        }
+        updateCatalog();
+      });
+    }
+    updateCatalog();
+  </script>
+</body>
+</html>

@@ -16,6 +16,16 @@ en SQLite y quedan desactivados inicialmente para evitar cambios inesperados.
 - `/antinuke-global`: permite al dueño del bot editar la lista blanca global.
 - `/registros`: elige un canal existente o crea un canal privado `nexus-registros`;
   permite activar/desactivar los registros y seleccionar sus categorías.
+- `/ban`, `/kick`, `/mute` y `/purge`: muestran una confirmación privada antes de
+  realizar la acción y verifican permisos y jerarquía de roles.
+- `/mensaje`: abre un formulario para redactar un mensaje, enseña una vista previa
+  privada y solo lo publica tras confirmar. Requiere **Gestionar mensajes**; las
+  menciones masivas quedan desactivadas.
+
+El catálogo web de esta versión está en `docs/index.html`; se puede previsualizar
+abriendo el archivo en un navegador o publicar como sitio estático usando GitHub
+Pages desde la carpeta `docs` de la rama `main`. El catálogo solo incluye comandos
+ya implementados.
 
 El registro usa Embeds y puede incluir entradas/salidas de miembros, cambios de
 apodo y roles, mensajes editados/eliminados (sin guardar su contenido), cambios de
