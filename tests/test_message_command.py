@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 
 from nexus.message_command import (
     MESSAGE_MAX_LENGTH,
@@ -7,6 +8,7 @@ from nexus.message_command import (
     MessagePreviewView,
     UpdatesCommand,
     UpdatesPreviewView,
+    can_manage_messages,
     parse_message_id,
     update_embed_text_length,
 )
@@ -28,6 +30,35 @@ class MessageCommandTests(unittest.TestCase):
             int(snowflake),
         )
         self.assertIsNone(parse_message_id("not-a-message"))
+
+    def test_administrators_can_use_commands_without_explicit_manage_messages(self) -> None:
+        self.assertTrue(
+            can_manage_messages(
+                SimpleNamespace(
+                    guild_permissions=SimpleNamespace(
+                        administrator=True, manage_messages=False
+                    )
+                )
+            )
+        )
+        self.assertTrue(
+            can_manage_messages(
+                SimpleNamespace(
+                    guild_permissions=SimpleNamespace(
+                        administrator=False, manage_messages=True
+                    )
+                )
+            )
+        )
+        self.assertFalse(
+            can_manage_messages(
+                SimpleNamespace(
+                    guild_permissions=SimpleNamespace(
+                        administrator=False, manage_messages=False
+                    )
+                )
+            )
+        )
 
     def test_modal_limits_message_length_and_preview_has_confirmation_controls(self) -> None:
         modal = MessageDraftModal()

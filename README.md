@@ -20,12 +20,12 @@ en SQLite y quedan desactivados inicialmente para evitar cambios inesperados.
   realizar la acción y verifican permisos y jerarquía de roles.
 - `/mensaje`: abre un formulario para redactar y confirmar un mensaje. Se puede
   indicar un ID o enlace de un mensaje del bot para editarlo o publicar el texto
-  como mensaje nuevo. Requiere **Gestionar mensajes**; las menciones masivas quedan
-  desactivadas.
+  como mensaje nuevo. Requiere **Gestionar mensajes** o **Administrador**; las
+  menciones masivas quedan desactivadas.
 - `/updates`: prepara un anuncio con título y texto, más descripción y pie
   opcionales, y muestra una vista previa privada para confirmar su publicación
-  como Embed. Requiere **Gestionar mensajes** y el permiso del bot para insertar
-  enlaces (Embeds) en el canal.
+  como Embed. Requiere **Gestionar mensajes** o **Administrador**, además del
+  permiso del bot para insertar enlaces (Embeds) en el canal.
 
 El catálogo web de esta versión está en `docs/index.html`; se puede previsualizar
 abriendo el archivo en un navegador o publicar como sitio estático usando GitHub

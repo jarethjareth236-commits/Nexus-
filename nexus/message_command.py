@@ -25,6 +25,11 @@ def update_embed_text_length(
     return len(title) + len(description or "") + len(footer or "")
 
 
+def can_manage_messages(member: discord.Member) -> bool:
+    permissions = member.guild_permissions
+    return permissions.administrator or permissions.manage_messages
+
+
 class MessagePreviewView(discord.ui.View):
     def __init__(
         self,
@@ -60,7 +65,7 @@ class MessagePreviewView(discord.ui.View):
         if (
             interaction.guild is None
             or not isinstance(member, discord.Member)
-            or not member.guild_permissions.manage_messages
+            or not can_manage_messages(member)
         ):
             await interaction.response.send_message(
                 "Necesitas el permiso Gestionar mensajes para publicar con este comando.",
@@ -147,7 +152,7 @@ class MessagePreviewView(discord.ui.View):
         if (
             interaction.guild is None
             or not isinstance(member, discord.Member)
-            or not member.guild_permissions.manage_messages
+            or not can_manage_messages(member)
         ):
             await interaction.response.send_message(
                 "Necesitas el permiso Gestionar mensajes para publicar con este comando.",
@@ -275,7 +280,7 @@ class MessageCommand(commands.Cog):
         if (
             interaction.guild is None
             or not isinstance(interaction.user, discord.Member)
-            or not interaction.user.guild_permissions.manage_messages
+            or not can_manage_messages(interaction.user)
         ):
             await interaction.response.send_message(
                 "Necesitas el permiso Gestionar mensajes para usar este comando.",
@@ -367,7 +372,7 @@ class UpdatesPreviewView(discord.ui.View):
         if (
             guild is None
             or not isinstance(member, discord.Member)
-            or not member.guild_permissions.manage_messages
+            or not can_manage_messages(member)
         ):
             await interaction.response.send_message(
                 "Necesitas el permiso Gestionar mensajes para publicar actualizaciones.",
@@ -470,7 +475,7 @@ class UpdatesCommand(commands.Cog):
         if (
             interaction.guild is None
             or not isinstance(interaction.user, discord.Member)
-            or not interaction.user.guild_permissions.manage_messages
+            or not can_manage_messages(interaction.user)
         ):
             await interaction.response.send_message(
                 "Necesitas el permiso Gestionar mensajes para usar /updates.",
